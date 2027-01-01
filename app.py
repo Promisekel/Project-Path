@@ -314,6 +314,7 @@ else:
             completed = sum(task["status"] == "Done" for task in phase_tasks)
             phase_label = f"{phase_name} · {completed}/{len(phase_tasks)} done"
             with st.expander(phase_label, expanded=phase_name == active_phase):
+                phase_last_task_id = phase_tasks[-1]["id"]
                 for task in phase_tasks:
                     planned_end = date.fromisoformat(task["planned_end"]) if task.get("planned_end") else None
                     overdue = bool(planned_end and planned_end < selected_date and task["status"] != "Done")
@@ -354,3 +355,30 @@ else:
                                         st.rerun()
                         else:
                             st.caption("Complete the previous task to unlock this one.")
+                with st.expander(f"＋ Add a task to {phase_name}"):
+                    with st.form(f"add_task_to_phase_{selected_project['id']}_{phase_name}", clear_on_submit=True):
+                        new_title = st.text_input("Task name", key=f"new_title_{selected_project['id']}_{phase_name}")
+                        new_deliverable = st.text_input("Deliverable (optional)", key=f"new_deliverable_{selected_project['id']}_{phase_name}")
+                        task_owner = st.text_input("Owner (optional)", key=f"new_owner_{selected_project['id']}_{phase_name}")
+                        task_priority = st.selectbox("Priority", ["Low", "Medium", "High"], index=1,
+                                                     key=f"new_priority_{selected_project['id']}_{phase_name}")
+                        custom_fields_text = st.text_area(
+                            "Extra task details (optional)",
+                            placeholder="One detail per line, for example: Journal: PLOS Global Public Health",
+                            key=f"new_metadata_{selected_project['id']}_{phase_name}")
+                        if st.form_submit_button("Save task"):
+                            if not new_title.strip():
+                                st.error("Enter a task name.")
+                            else:
+                                custom_fields = {}
+                                for line in custom_fields_text.splitlines():
+                                    if ":" in line:
+                                        label, value = line.split(":", 1)
+                                        if label.strip() and value.strip():
+                                            custom_fields[label.strip()] = value.strip()
+                                db.add_project_task(
+                                    selected_project["id"], phase_name, new_title,
+                                    deliverable=new_deliverable, owner=task_owner,
+                                    priority=task_priority, after_task_id=phase_last_task_id,
+                                    metadata=custom_fields)
+                                st.rerun()

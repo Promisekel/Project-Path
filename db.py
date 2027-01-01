@@ -218,6 +218,8 @@ def update_project_goal(project_id: int, goal: float) -> None:
 
 
 def list_project_tasks(project_id: int) -> list[dict[str, Any]]:
+    import json
+
     with connect() as conn:
         tasks = [dict(r) for r in conn.execute(
             "SELECT * FROM project_tasks WHERE project_id=? ORDER BY sort_order, id", (project_id,)).fetchall()]
@@ -227,15 +229,42 @@ def list_project_tasks(project_id: int) -> list[dict[str, Any]]:
             task["metadata"] = json.loads(task.get("task_metadata") or "{}")
         except (TypeError, json.JSONDecodeError):
             task["metadata"] = {}
+        try:
+            task["metadata"] = json.loads(task.get("task_metadata") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            task["metadata"] = {}
     return tasks
 
 
-def add_project_task(project_id: int, stage: str, title: str, notes: str = "") -> None:
+def add_project_task(project_id: int, stage: str, title: str, notes: str = "", *,
+                     deliverable: str = "", owner: str = "", priority: str = "Medium",
+                     planned_start: date | None = None, planned_end: date | None = None,
+                     after_task_id: int | None = None, metadata: dict[str, str] | None = None) -> int:
+    import json
+
     with connect() as conn:
-        order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM project_tasks WHERE project_id=?",
-                             (project_id,)).fetchone()[0]
-        conn.execute("INSERT INTO project_tasks (project_id, stage, title, sort_order, notes, progress_status) VALUES (?, ?, ?, ?, ?, 'Not started')",
-                     (project_id, stage.strip(), title.strip(), order, notes.strip()))
+        if after_task_id is not None:
+            anchor = conn.execute("SELECT sort_order FROM project_tasks WHERE id=? AND project_id=?",
+                                  (after_task_id, project_id)).fetchone()
+        else:
+            anchor = None
+        if anchor:
+            order = int(anchor[0]) + 1
+            conn.execute("UPDATE project_tasks SET sort_order=sort_order+1 WHERE project_id=? AND sort_order>=?",
+                         (project_id, order))
+        else:
+            order = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM project_tasks WHERE project_id=?",
+                                     (project_id,)).fetchone()[0])
+        cursor = conn.execute("""
+            INSERT INTO project_tasks
+                (project_id, stage, title, sort_order, notes, progress_status, deliverable, owner,
+                 priority, planned_start, planned_end, task_metadata)
+            VALUES (?, ?, ?, ?, ?, 'Not started', ?, ?, ?, ?, ?, ?)
+        """, (project_id, stage.strip(), title.strip(), order, notes.strip(), deliverable.strip(), owner.strip(),
+              priority, planned_start.isoformat() if planned_start else None,
+              planned_end.isoformat() if planned_end else None,
+              json.dumps(metadata or {}, ensure_ascii=False)))
+        return int(cursor.lastrowid)
 
 
 def update_project_task(task_id: int, status: str, notes: str, actual_finish: date | None = None) -> None:
