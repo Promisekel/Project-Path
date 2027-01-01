@@ -1,0 +1,3 @@
+__pycache__/
+*.py[cod]
+progress_tracker.db
